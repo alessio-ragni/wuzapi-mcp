@@ -3,12 +3,13 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { readFile, realpath, stat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, join, sep } from 'node:path';
 import { z } from 'zod';
-import type { Archive } from '../archive/archive.ts';
+import type { Archive, MessageType } from '../archive/archive.ts';
+import { ownSender } from '../ingest/webhook.ts';
 import type { Config } from '../config.ts';
 import { containerToHost, hostToContainer } from '../paths.ts';
 import { MediaExpiredError, fileNameFor, type MediaStore } from '../media/store.ts';
 import { transcribe } from '../transcribe.ts';
-import type { GroupParticipant, ReplyTo, Wuzapi } from '../wuzapi/client.ts';
+import type { GroupParticipant, ReplyTo, SendResult, Wuzapi } from '../wuzapi/client.ts';
 import { UNTRUSTED, fail, formatTime, phoneOf, text } from './format.ts';
 import { toJid } from './read.ts';
 
@@ -67,7 +68,27 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
     return { messageId, participant, quotedText: quoted.text ?? '' };
   };
 
-  const sent = (to: string, id: string) => text(`Sent to ${archive.displayName(to) ?? phoneOf(to)} (${to}). Message id: ${id}`);
+  /**
+   * Files a message we just sent. WhatsApp sends no event back to the device that sent it, so without
+   * this the archive never learns of it, and edit, delete, pin, react or reply_to cannot find it.
+   */
+  const record = (to: string, r: SendResult, type: MessageType, body: string | null, quotedId?: string) => {
+    const ts = r.Timestamp > 1e12 ? Math.floor(r.Timestamp / 1000) : r.Timestamp || Math.floor(Date.now() / 1000);
+    const m = archive.canonical(
+      ownSender(
+        { chatJid: to, id: r.Id, senderJid: 'me', senderName: null, fromMe: true, timestamp: ts, type, text: body, quotedId: quotedId ?? null, media: null },
+        archive.accountJid(),
+      ),
+    );
+    archive.addMessage(m);
+    return m.chatJid;
+  };
+
+  /** Archives what was sent and tells Claude its id. */
+  const sent = (to: string, r: SendResult, type: MessageType, body: string | null, quotedId?: string) => {
+    record(to, r, type, body, quotedId);
+    return text(`Sent to ${archive.displayName(to) ?? phoneOf(to)} (${to}). Message id: ${r.Id}`);
+  };
   const recipient = z.string().describe('Phone number with country code (e.g. 393331234567) or a chat/group JID');
   const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
 
@@ -98,7 +119,7 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
       const missing = tagged.map(phoneOf).filter((p) => !body.includes(`@${p}`));
       const finalBody = missing.length ? `${body} ${missing.map((p) => `@${p}`).join(' ')}` : body;
       const r = await wuzapi.sendText(jid, finalBody, replyTo(reply_to, jid), tagged, mention_all);
-      return sent(jid, r.Id);
+      return sent(jid, r, 'text', finalBody, reply_to);
     },
   );
 
@@ -119,7 +140,8 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
     async ({ to, latitude, longitude, name, reply_to }) => {
       const jid = toJid(to);
       const r = await wuzapi.sendLocation(jid, latitude, longitude, name, replyTo(reply_to, jid));
-      return sent(jid, r.Id);
+      const coords = `${latitude}, ${longitude}`;
+      return sent(jid, r, 'location', name ? `${name} (${coords})` : coords, reply_to);
     },
   );
 
@@ -141,7 +163,7 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
       const digits = phone.replace(/[^\d]/g, '');
       if (!digits) return fail(`"${phone}" is not a phone number.`);
       const r = await wuzapi.sendContact(jid, name, vcard(name, digits), replyTo(reply_to, jid));
-      return sent(jid, r.Id);
+      return sent(jid, r, 'contact', name, reply_to);
     },
   );
 
@@ -162,7 +184,7 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
       const file = await readAllowed(config, path);
       if (!file.mimetype.startsWith('image/')) return fail(`${path} is not an image.`);
       const r = await wuzapi.sendSticker(jid, dataUrl(file.mimetype, file.data), file.mimetype, replyTo(reply_to, jid));
-      return sent(jid, r.Id);
+      return sent(jid, r, 'sticker', null, reply_to);
     },
   );
 
@@ -187,13 +209,14 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
       const reply = replyTo(reply_to, jid);
       const url = dataUrl(file.mimetype, file.data);
       const kind = as_document ? 'document' : file.mimetype.split('/')[0];
+      const type: MessageType = kind === 'image' && file.mimetype !== 'image/gif' ? 'image' : kind === 'video' ? 'video' : 'document';
       const r =
-        kind === 'image' && file.mimetype !== 'image/gif'
+        type === 'image'
           ? await wuzapi.sendImage(jid, url, caption, reply)
-          : kind === 'video'
+          : type === 'video'
             ? await wuzapi.sendVideo(jid, url, caption, reply)
             : await wuzapi.sendDocument(jid, url, file.name, caption, reply);
-      return sent(jid, r.Id);
+      return sent(jid, r, type, caption ?? null, reply_to);
     },
   );
 
@@ -209,7 +232,7 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
       const jid = toJid(to);
       const file = await readAllowed(config, path);
       const r = await wuzapi.sendVoice(jid, file.data, file.name, file.mimetype);
-      return sent(jid, r.Id);
+      return sent(jid, r, 'voice', null);
     },
   );
 
@@ -249,7 +272,9 @@ export function registerWriteTools(server: McpServer, archive: Archive, wuzapi: 
     async ({ to, question, options }) => {
       const jid = toJid(to);
       const r = await wuzapi.sendPoll(jid, question, options);
-      return sent(jid, r.Id);
+      const chatJid = record(jid, r, 'poll', `${question} — ${options.join(' / ')}`);
+      archive.recordPoll({ id: r.Id, chatJid, question, options });
+      return text(`Sent to ${archive.displayName(jid) ?? phoneOf(jid)} (${jid}). Message id: ${r.Id}`);
     },
   );
 

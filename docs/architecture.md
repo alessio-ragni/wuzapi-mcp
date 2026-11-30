@@ -43,8 +43,10 @@ and forwards to `wuzapi-mcp:3000`, and the server asks for a login (below).
 6. When Claude calls a read tool, the answer comes from the archive. When it sends, reacts or
    downloads, wuzapi-mcp calls WuzAPI's REST API.
 
-Messages you send from your phone arrive the same way, and so do the ones Claude sends: WuzAPI
-publishes every message it sends as an event too.
+Messages you send from your phone arrive the same way. The ones Claude sends do not: WhatsApp sends
+no event back to the device that sent a message, so each send tool files the message in the archive
+itself as soon as WuzAPI confirms it (`src/tools/write.ts`), and a poll's question and options with
+it. That is what lets Claude later edit, delete, pin, react to or quote its own messages.
 
 ## Edits and deletes
 
@@ -138,6 +140,9 @@ and it may send nothing.
 over the same archive. Tool definitions are in `src/tools/`; every description that returns message
 text says that the text is untrusted. The server's instructions tell the client to confirm before
 sending anything the user did not ask for.
+
+Every tool that fails writes one line to the log — `tool <name> failed: <error>` — with the tool's
+name and the error only, never its arguments or any message text.
 
 Locally there is no authentication: the endpoint is reachable from your computer only, and every
 request's `Host` header must be `127.0.0.1`, `localhost`, `wuzapi-mcp` or the host of `PUBLIC_URL`,

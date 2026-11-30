@@ -26,6 +26,7 @@ const config = loadConfig({
 
 // A WuzAPI stand-in: records what would have been sent.
 const sent: unknown[] = [];
+let textsSent = 0;
 const fakeWuzapi = {
   async listUsers() {
     return [{ id: '1', token: config.WUZAPI_USER_TOKEN, events: 'Message,HistorySync,PairSuccess,LoggedOut' }];
@@ -67,11 +68,15 @@ const fakeWuzapi = {
   },
   async sendText(to: string, body: string, reply?: unknown, mentions?: string[], mentionAll?: boolean) {
     sent.push(mentions?.length || mentionAll ? { to, body, reply, mentions, mentionAll } : { to, body, reply });
-    return { Id: 'SENT-1', Timestamp: 0 };
+    return { Id: `SENT-${++textsSent}`, Timestamp: 1_790_000_000 + textsSent };
   },
   async sendContact(to: string, name: string, vcard: string) {
     sent.push({ contact: to, name, vcard });
-    return { Id: 'SENT-2', Timestamp: 0 };
+    return { Id: 'CARD-1', Timestamp: 0 };
+  },
+  async sendPoll(to: string, question: string, options: string[]) {
+    sent.push({ poll: to, question, options });
+    return { Id: 'POLL-1', Timestamp: 1_790_000_100 };
   },
   async deleteMessage(chat: string, id: string, sender?: string) {
     sent.push({ delete: id, chat, sender });
@@ -274,4 +279,58 @@ test('download_media returns the photo itself and a link that downloads it', asy
 
   const bad = await fetch(`${base}/media/${link.split('/media/')[1]!.slice(0, -2)}xx`);
   assert.equal(bad.status, 404);
+});
+
+test('a message sent by Claude can be found, edited and deleted afterwards', async () => {
+  const client = await connect();
+  const r = await client.callTool({ name: 'send_message', arguments: { to: ALICE, text: 'Meet at nine' } });
+  const id = /Message id: (\S+)/.exec(textOf(r))![1]!;
+  const stored = archive.getMessage(id, ALICE)!;
+  assert.equal(stored.fromMe, true);
+  assert.equal(stored.text, 'Meet at nine');
+  assert.equal(stored.senderJid, ME);
+
+  const listed = await client.callTool({ name: 'list_messages', arguments: { chat_jid: ALICE } });
+  assert.match(textOf(listed), /Meet at nine/);
+
+  const edit = await client.callTool({ name: 'edit_message', arguments: { message_id: id, chat_jid: ALICE, text: 'Meet at ten' } });
+  assert.match(textOf(edit), /Edited/);
+  assert.deepEqual(sent.at(-1), { edit: id, chat: ALICE, body: 'Meet at ten' });
+  assert.equal(archive.getMessage(id, ALICE)!.text, 'Meet at ten');
+
+  const del = await client.callTool({ name: 'delete_message', arguments: { message_id: id } });
+  assert.match(textOf(del), /Deleted for everyone/);
+  assert.deepEqual(sent.at(-1), { delete: id, chat: ALICE, sender: undefined });
+  assert.ok(archive.getMessage(id, ALICE)!.deletedAt);
+  await client.close();
+});
+
+test('a poll created by Claude has results to read', async () => {
+  const client = await connect();
+  await client.callTool({ name: 'create_poll', arguments: { to: GROUP, question: 'Pizza or pasta?', options: ['Pizza', 'Pasta'] } });
+  assert.equal(archive.getPoll('POLL-1')?.question, 'Pizza or pasta?');
+  const r = await client.callTool({ name: 'get_poll_results', arguments: { message_id: 'POLL-1', refresh: false } });
+  assert.notEqual(r.isError, true);
+  assert.match(textOf(r), /Poll: Pizza or pasta\?/);
+  await client.close();
+});
+
+test('a failing tool leaves its name and error in the log, not its arguments', async () => {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
+  try {
+    const client = await connect();
+    const r = await client.callTool({ name: 'edit_message', arguments: { message_id: 'NO-SUCH-ID', text: 'secret words' } });
+    assert.equal(r.isError, true);
+    const refused = await client.callTool({ name: 'delete_message', arguments: { message_id: 'W1' } });
+    assert.equal(refused.isError, true);
+    await client.close();
+  } finally {
+    console.log = original;
+  }
+  const failures = lines.filter((l) => l.includes(' tool '));
+  assert.ok(failures.some((l) => /tool edit_message failed: .*NO-SUCH-ID/.test(l)), failures.join('\n'));
+  assert.ok(failures.some((l) => /tool delete_message failed: Only your own messages/.test(l)), failures.join('\n'));
+  assert.ok(!failures.some((l) => l.includes('secret words')));
 });

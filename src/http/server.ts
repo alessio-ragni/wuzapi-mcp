@@ -27,6 +27,25 @@ export const VERSION: string = JSON.parse(readFileSync(new URL('../../package.js
 
 const log = (...args: unknown[]) => console.log(new Date().toISOString(), ...args);
 
+/**
+ * Every tool that fails leaves one line in the log: the tool's name and the error, never its
+ * arguments or any message text. The client shows the error to Claude; this keeps a trace for the owner.
+ */
+function logToolFailures(server: McpServer): void {
+  const register = server.registerTool.bind(server) as (name: string, config: unknown, cb: (...args: unknown[]) => unknown) => unknown;
+  (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...args: unknown[]) => unknown) =>
+    register(name, config, async (...args: unknown[]) => {
+      try {
+        const result = (await cb(...args)) as { isError?: boolean; content?: { type: string; text?: string }[] };
+        if (result?.isError) log(`tool ${name} failed:`, result.content?.find((c) => c.type === 'text')?.text ?? '(no message)');
+        return result;
+      } catch (err) {
+        log(`tool ${name} failed:`, err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+    });
+}
+
 export function buildMcpServer(archive: Archive, wuzapi: Wuzapi, config: Config, media: MediaStore): McpServer {
   const server = new McpServer(
     { name: 'wuzapi-mcp', version: VERSION },
@@ -37,6 +56,7 @@ export function buildMcpServer(archive: Archive, wuzapi: Wuzapi, config: Config,
         'and before deleting messages, leaving groups, removing people or blocking anyone.',
     },
   );
+  logToolFailures(server);
   registerReadTools(server, archive);
   registerWriteTools(server, archive, wuzapi, config, media);
   registerActionTools(server, archive, wuzapi, media);
