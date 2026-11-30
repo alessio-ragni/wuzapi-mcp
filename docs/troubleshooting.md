@@ -50,6 +50,18 @@ That person is not in your address book, so WhatsApp gives no number for them. I
 address book, matching runs at start and every 30 minutes; the page shows how many chats are still
 known only by a privacy ID.
 
+## A tool failed, and you want to know which and why
+
+Each failed tool call leaves one line in the log, with the tool's name and the error (never the
+arguments or any message text):
+
+```bash
+docker compose logs wuzapi-mcp | grep " tool "
+```
+
+`No message … in the archive` means the message is not on file. Up to 0.5.0, messages sent by
+Claude were not archived, so editing or deleting them failed this way.
+
 ## Claude Code does not see the tools
 
 - `claude mcp list` should show `whatsapp` as connected. If it is missing, run the line on the

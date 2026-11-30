@@ -6,6 +6,17 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Messages Claude sends are now archived the moment WuzAPI confirms them. Before, they never reached
+  the archive (WhatsApp sends no event back to the device that sent a message), so `edit_message`,
+  `delete_message`, `pin_message`, `star_message`, `react` and `reply_to` failed on them with
+  "No message … in the archive", polls Claude created had no results to read, and its messages were
+  missing from `list_messages` and `search_messages`.
+
+### Added
+- Every failed tool call leaves a line in the log, `tool <name> failed: <error>`, with no arguments
+  or message text.
+
 ## [0.5.0] - 2026-11-15
 
 ### Added
