@@ -6,6 +6,8 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-01
+
 ### Fixed
 - Messages Claude sends are now archived the moment WuzAPI confirms them. Before, they never reached
   the archive (WhatsApp sends no event back to the device that sent a message), so `edit_message`,
