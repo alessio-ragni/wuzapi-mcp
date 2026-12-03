@@ -64,6 +64,14 @@ export interface Poll {
 }
 
 /** One person's current choice on a poll. Options are SHA-256 hashes of their text, base64; none means withdrawn. */
+export interface Reaction {
+  chatJid: string;
+  messageId: string;
+  reactorJid: string;
+  emoji: string;
+  timestamp: number;
+}
+
 export interface PollVote {
   pollId: string;
   voterJid: string;
@@ -165,6 +173,15 @@ CREATE TABLE IF NOT EXISTS poll_votes (
   hashes    TEXT NOT NULL,
   ts        INTEGER NOT NULL,
   PRIMARY KEY (poll_id, voter_jid)
+);
+-- The latest reaction of each person on each message; a reaction taken back deletes the row.
+CREATE TABLE IF NOT EXISTS reactions (
+  chat_jid    TEXT NOT NULL,
+  message_id  TEXT NOT NULL,
+  reactor_jid TEXT NOT NULL,
+  emoji       TEXT NOT NULL,
+  ts          INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, message_id, reactor_jid)
 );
 -- Media files kept on disk (DATA_DIR/media), one per message; file is the name inside that folder.
 CREATE TABLE IF NOT EXISTS media_files (
@@ -289,6 +306,7 @@ export class Archive {
       DELETE FROM pn_lid;
       DELETE FROM polls;
       DELETE FROM poll_votes;
+      DELETE FROM reactions;
       DELETE FROM media_files;
       INSERT INTO messages_fts (messages_fts) VALUES ('rebuild');
     `);
@@ -358,6 +376,10 @@ export class Archive {
     this.db.prepare('UPDATE OR IGNORE poll_votes SET voter_jid = @to WHERE voter_jid = @from').run(p);
     this.db.prepare('DELETE FROM poll_votes WHERE voter_jid = @from').run(p);
     this.db.prepare('UPDATE polls SET chat_jid = @to WHERE chat_jid = @from').run(p);
+    this.db.prepare('UPDATE OR IGNORE reactions SET chat_jid = @to WHERE chat_jid = @from').run(p);
+    this.db.prepare('DELETE FROM reactions WHERE chat_jid = @from').run(p);
+    this.db.prepare('UPDATE OR IGNORE reactions SET reactor_jid = @to WHERE reactor_jid = @from').run(p);
+    this.db.prepare('DELETE FROM reactions WHERE reactor_jid = @from').run(p);
     this.db.prepare('UPDATE OR IGNORE media_files SET chat_jid = @to WHERE chat_jid = @from').run(p);
     this.db.prepare('DELETE FROM media_files WHERE chat_jid = @from').run(p);
   }
@@ -494,6 +516,35 @@ export class Archive {
       )
       .run(v.pollId, voter, JSON.stringify(v.hashes), v.timestamp);
     return r.changes > 0;
+  }
+
+  /** Keeps the latest reaction of a person on a message; an empty emoji removes it. Older events lose. */
+  recordReaction(r: { chatJid: string; messageId: string; reactorJid: string; emoji: string; timestamp: number }): boolean {
+    const current = this.db
+      .prepare('SELECT ts FROM reactions WHERE chat_jid = ? AND message_id = ? AND reactor_jid = ?')
+      .get(r.chatJid, r.messageId, r.reactorJid) as { ts: number } | undefined;
+    if (current && current.ts > r.timestamp) return false;
+    if (!r.emoji) {
+      this.db.prepare('DELETE FROM reactions WHERE chat_jid = ? AND message_id = ? AND reactor_jid = ?').run(r.chatJid, r.messageId, r.reactorJid);
+      return true;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO reactions (chat_jid, message_id, reactor_jid, emoji, ts) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (chat_jid, message_id, reactor_jid) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts`,
+      )
+      .run(r.chatJid, r.messageId, r.reactorJid, r.emoji, r.timestamp);
+    return true;
+  }
+
+  /** The reactions on one message, oldest first. Without a chat, the message id alone is used. */
+  reactionsFor(messageId: string, chatJid?: string): Reaction[] {
+    const rows = (
+      chatJid
+        ? this.db.prepare('SELECT * FROM reactions WHERE message_id = ? AND chat_jid = ? ORDER BY ts').all(messageId, chatJid)
+        : this.db.prepare('SELECT * FROM reactions WHERE message_id = ? ORDER BY ts').all(messageId)
+    ) as { chat_jid: string; message_id: string; reactor_jid: string; emoji: string; ts: number }[];
+    return rows.map((r) => ({ chatJid: r.chat_jid, messageId: r.message_id, reactorJid: r.reactor_jid, emoji: r.emoji, timestamp: r.ts }));
   }
 
   getPoll(id: string): Poll | null {

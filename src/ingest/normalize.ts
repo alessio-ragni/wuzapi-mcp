@@ -123,7 +123,7 @@ export function readContent(message: Obj): Content | null {
     return { type: 'poll', text: `${question}${options.length ? ` — ${options.join(' / ')}` : ''}`, quotedId: null, media: null };
   }
 
-  // Reactions, receipts, protocol messages (deletes, key shares…), poll votes: not archived.
+  // Reactions (kept apart, see reactionFromEvent), receipts, protocol messages, poll votes: not messages.
   return null;
 }
 
@@ -237,6 +237,41 @@ export function revisionFromEvent(event: Obj): Revision | null {
     return text === null ? null : { kind: 'edit', chatJid, targetId, text, timestamp };
   }
   return null;
+}
+
+/** Someone reacted to a message (an empty emoji takes the reaction back). */
+export interface Reaction {
+  chatJid: string;
+  /** The message that was reacted to. */
+  targetId: string;
+  reactorJid: string;
+  emoji: string;
+  timestamp: number;
+}
+
+/** A live `Message` event that carries a reaction, or null for anything else. */
+export function reactionFromEvent(event: Obj): Reaction | null {
+  const info = obj(event.Info) ?? {};
+  const message = obj(event.Message) ?? obj(event.RawMessage);
+  if (!message) return null;
+  const reaction = obj(unwrap(message).reactionMessage);
+  if (!reaction) return null;
+  const key = obj(reaction.key) ?? {};
+  const targetId = str(key.ID) ?? str(key.id);
+  const chatJid = chatOfInfo(info);
+  if (!targetId || !chatJid || isStatus(chatJid)) return null;
+  const fromMe = info.IsFromMe === true;
+  const sender = str(info.Sender);
+  if (!fromMe && !sender) return null;
+  const ms = num(reaction.senderTimestampMS) ?? num(reaction.senderTimestampMs);
+  const ts = str(info.Timestamp) ? Math.floor(Date.parse(str(info.Timestamp)!) / 1000) : NaN;
+  return {
+    chatJid,
+    targetId,
+    reactorJid: fromMe ? 'me' : preferPn(sender!, str(info.SenderAlt)),
+    emoji: typeof reaction.text === 'string' ? reaction.text : '',
+    timestamp: ms ? Math.floor(ms / 1000) : Number.isFinite(ts) && ts > 0 ? ts : Math.floor(Date.now() / 1000),
+  };
 }
 
 // WebMessageInfo.StubType REVOKE: the phone keeps a deleted message as an empty stub.

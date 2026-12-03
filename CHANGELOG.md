@@ -6,6 +6,14 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Reactions are kept. Until now they were dropped on arrival. The archive stores the latest emoji of
+  each person on each message (an empty emoji removes it); `get_reactions` lists them, and the read
+  tools show them next to each message.
+- A command line for scripts on the same machine, inside the container: `node src/cli.ts send`,
+  `reactions` and `messages`, printing JSON, with no MCP login. Sent messages are archived as
+  `send_message` archives them.
+
 ## [0.5.1] - 2026-12-01
 
 ### Fixed

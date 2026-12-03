@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Archive } from '../archive/archive.ts';
-import { UNTRUSTED, chatLabel, fail, formatTime, messageLine, parseTime, phoneOf, text } from './format.ts';
+import { UNTRUSTED, chatLabel, fail, formatTime, messageLine, parseTime, phoneOf, reactorName, text } from './format.ts';
 
 const readOnly = { readOnlyHint: true, openWorldHint: false } as const;
 const limit = (max: number, dflt: number) => z.number().int().min(1).max(max).default(dflt);
@@ -165,6 +165,26 @@ export function registerReadTools(server: McpServer, archive: Archive): void {
           ...messages.map((m) => `${m.id === message_id ? '→ ' : '  '}${messageLine(archive, m)}`),
         ].join('\n'),
       );
+    },
+  );
+
+  server.registerTool(
+    'get_reactions',
+    {
+      title: 'Get reactions',
+      description:
+        'Who reacted to a message, with which emoji and when. Reactions are kept from the moment they arrive: ' +
+        'the latest one per person, and a reaction taken back disappears.',
+      inputSchema: {
+        message_id: z.string(),
+        chat_jid: z.string().optional().describe('The chat the message is in, if known'),
+      },
+      annotations: readOnly,
+    },
+    ({ message_id, chat_jid }) => {
+      const reactions = archive.reactionsFor(message_id, chat_jid ? toJid(chat_jid) : undefined);
+      if (!reactions.length) return text(`No reactions on ${message_id}.`);
+      return text(reactions.map((r) => `${r.emoji} ${reactorName(archive, r.reactorJid)} (${r.reactorJid}) — ${formatTime(r.timestamp)}`).join('\n'));
     },
   );
 
