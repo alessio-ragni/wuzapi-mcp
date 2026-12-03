@@ -6,6 +6,8 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
 ### Added
 - Reactions are kept. Until now they were dropped on arrival. The archive stores the latest emoji of
   each person on each message (an empty emoji removes it); `get_reactions` lists them, and the read
