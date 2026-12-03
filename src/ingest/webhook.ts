@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Archive, ArchivedMessage } from '../archive/archive.ts';
-import { bareJid, fromHistorySync, fromMessageEvent, readPoll, revisionFromEvent, voteFromEvent, type Revision } from './normalize.ts';
+import { bareJid, fromHistorySync, fromMessageEvent, reactionFromEvent, readPoll, revisionFromEvent, voteFromEvent, type Revision } from './normalize.ts';
 
 /** WuzAPI signs every webhook body with HMAC-SHA256 and sends it, lowercase hex, in `x-hmac-signature`. */
 export function verifySignature(rawBody: Buffer, header: string | undefined, key: string): boolean {
@@ -37,7 +37,7 @@ function applyRevision(archive: Archive, r: Revision, hooks: IngestHooks): boole
   return done;
 }
 
-/** Message parts that carry no content of their own: key exchange, reactions, edits/deletes. */
+/** Message parts that carry no content of their own: key exchange, encrypted reactions, edits/deletes. */
 const ROUTINE = new Set([
   'messageContextInfo', 'senderKeyDistributionMessage', 'protocolMessage', 'reactionMessage',
   'keepInChatMessage', 'encReactionMessage',
@@ -58,6 +58,18 @@ export function handleEvent(archive: Archive, payload: Record<string, unknown>, 
     case 'Message': {
       const vote = voteFromEvent(payload);
       if (vote) return archive.recordVote(vote) ? 'message: poll vote stored' : 'message: older poll vote';
+      const reaction = reactionFromEvent(event);
+      if (reaction) {
+        const reactor = reaction.reactorJid === 'me' ? (account ?? 'me') : archive.resolveJid(reaction.reactorJid);
+        const stored = archive.recordReaction({
+          chatJid: archive.resolveJid(reaction.chatJid),
+          messageId: reaction.targetId,
+          reactorJid: reactor,
+          emoji: reaction.emoji,
+          timestamp: reaction.timestamp,
+        });
+        return stored ? `message: reaction ${reaction.emoji ? 'stored' : 'removed'}` : 'message: older reaction';
+      }
       const revision = revisionFromEvent(event);
       if (revision) {
         const applied = applyRevision(archive, revision, hooks);

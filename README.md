@@ -136,7 +136,7 @@ which is why there is no password. Do not publish those ports on a network. One 
 
 | | Tools |
 |---|---|
-| **Read** | `search_contacts`, `list_chats`, `get_chat`, `list_messages`, `search_messages`, `get_message_context`, `get_last_interaction`, `get_poll_results` |
+| **Read** | `search_contacts`, `list_chats`, `get_chat`, `list_messages`, `search_messages`, `get_message_context`, `get_last_interaction`, `get_poll_results`, `get_reactions` |
 | **Send** | `send_message` (quoted replies, @mentions), `send_file`, `send_voice`, `send_sticker`, `send_location`, `send_contact`, `react`, `create_poll`, `vote_poll` |
 | **Your messages** | `edit_message`, `delete_message`, `pin_message`, `star_message` |
 | **Chats** | `manage_chat` — archive, unarchive, pin, unpin, mute, unmute, mark read, mark unread |
@@ -167,6 +167,12 @@ which is why there is no password. Do not publish those ports on a network. One 
 - `get_poll_results` lists who voted what and, in a group, who has not voted yet. Votes are kept
   from the moment they arrive; it can also ask the phone for older ones, but the phone only sends
   messages older than the chat's latest, so a poll that is still the last message cannot be fetched.
+- `get_reactions` lists who reacted to a message and with what; the read tools show reactions next
+  to each message too. Reactions are kept from the moment they arrive (the latest per person).
+- Scripts on the same machine can send, read reactions and read messages without the MCP login, with
+  a small command line inside the container: `docker compose exec -u node wuzapi-mcp node src/cli.ts
+  send --to <jid> --text "…"`, `… reactions --message <id>`, `… messages --chat <jid> --after <unix>`.
+  It prints JSON.
 - `create_group` makes you the owner and can name admins. WhatsApp does not let you add people
   whose privacy settings allow only their own contacts to add them: the tool lists them, and
   `get_group_invite_link` gives the link to send them instead.

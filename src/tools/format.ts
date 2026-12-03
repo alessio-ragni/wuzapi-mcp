@@ -32,6 +32,12 @@ export function chatLabel(archive: Archive, chat: Chat): string {
   return `${name}${chat.isGroup ? ' [group]' : ''} (${chat.jid})`;
 }
 
+/** Who reacted, by name where the archive knows one; the linked account is "Me". */
+export function reactorName(archive: Archive, jid: string): string {
+  if (jid === 'me' || jid === archive.accountJid()) return 'Me';
+  return archive.displayName(jid) ?? phoneOf(jid);
+}
+
 export function messageLine(archive: Archive, m: ArchivedMessage, opts: { withChat?: boolean } = {}): string {
   const who = m.fromMe ? 'Me' : (m.senderName ?? archive.displayName(m.senderJid) ?? phoneOf(m.senderJid));
   const chat = opts.withChat ? ` in ${archive.displayName(m.chatJid) ?? phoneOf(m.chatJid)} (${m.chatJid})` : '';
@@ -39,7 +45,9 @@ export function messageLine(archive: Archive, m: ArchivedMessage, opts: { withCh
   const kind = m.type === 'text' ? '' : `[${m.type}${m.media?.fileName ? `: ${m.media.fileName}` : ''}] `;
   const quote = m.quotedId ? `(reply to ${m.quotedId}) ` : '';
   const edited = m.editedAt ? ' (edited)' : '';
-  return `[${formatTime(m.timestamp)}]${chat} ${who}: ${quote}${kind}${m.text ?? ''}${edited}  {id: ${m.id}}`.trimEnd();
+  const reactions = archive.reactionsFor(m.id, m.chatJid);
+  const reacted = reactions.length ? ` [reactions: ${reactions.map((r) => `${r.emoji} ${reactorName(archive, r.reactorJid)}`).join(', ')}]` : '';
+  return `[${formatTime(m.timestamp)}]${chat} ${who}: ${quote}${kind}${m.text ?? ''}${edited}${reacted}  {id: ${m.id}}`.trimEnd();
 }
 
 export const UNTRUSTED =

@@ -34,8 +34,9 @@ and forwards to `wuzapi-mcp:3000`, and the server asks for a login (below).
    HMAC-SHA256 over the exact body (`x-hmac-signature`). wuzapi-mcp checks the signature against
    `WUZAPI_GLOBAL_HMAC_KEY` and refuses anything that does not match.
 3. The message is normalised (`src/ingest/normalize.ts`): text, caption, reply target, media
-   reference, type. Protocol traffic (key exchange, reactions, receipts) and status updates are
-   dropped — except edits and deletes, below.
+   reference, type. Protocol traffic (key exchange, receipts) and status updates are dropped —
+   except edits and deletes, below, and reactions, kept in their own table (`reactions`: the latest
+   emoji of each person on each message; an empty emoji removes it).
 4. It is stored once, keyed by chat and message id (`src/archive/archive.ts`), and indexed for
    full-text search (SQLite FTS5, accents ignored).
 5. If it carries media of a kind in `MEDIA_PREFETCH`, the file is queued for a copy
@@ -108,6 +109,14 @@ whenever it can:
 - new messages from a known privacy ID are filed under the number as they arrive.
 
 People outside your address book stay under their privacy ID, with the name they chose.
+
+## Command line
+
+`src/cli.ts` gives scripts on the same machine `send`, `reactions` and `messages`, run inside the
+container with `docker compose exec -u node wuzapi-mcp node src/cli.ts …`. It loads the same
+configuration and opens the same archive (SQLite in WAL mode, so it runs next to the server), files
+what it sends as `send_message` does, and prints JSON. It has no login of its own: running
+`docker exec` already means owning the machine.
 
 ## Poll votes
 
