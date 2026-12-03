@@ -58,7 +58,7 @@ test('the command line sends and files a message, then reads its reactions and t
   assert.equal(a.getMessage('S1', GROUP)?.fromMe, true);
   handleEvent(a, { type: 'Message', event: liveReaction({ target: 'S1', emoji: '👍' }) }, noHooks);
   assert.deepEqual(await run(['reactions', '--message', 'S1', '--chat', GROUP], a, () => fake), [{ reactor: ALICE, me: false, emoji: '👍', timestamp: 1767351600 }]);
-  handleEvent(a, { type: 'Message', event: liveText({ id: 'M2', chat: GROUP, text: 'done' }) }, noHooks);
+  handleEvent(a, { type: 'Message', event: liveText({ id: 'M2', chat: GROUP, text: 'done', at: '2026-01-02T11:05:00Z' }) }, noHooks);
   const messages = (await run(['messages', '--chat', GROUP, '--after', '1767351000'], a, () => fake)) as { id: string }[];
   assert.deepEqual(messages.map((m) => m.id), ['S1', 'M2']);
   await assert.rejects(run(['nope'], a, () => fake), /usage/);
