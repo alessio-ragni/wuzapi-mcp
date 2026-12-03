@@ -1,15 +1,15 @@
 /**
  * A small command line for scripts on the same machine, run inside the container:
  *
- *   docker compose exec -u node wuzapi-mcp node src/cli.ts send --to <jid> --text "…"
- *   docker compose exec -u node wuzapi-mcp node src/cli.ts reactions --message <id> [--chat <jid>]
- *   docker compose exec -u node wuzapi-mcp node src/cli.ts messages --chat <jid> [--after <unix>] [--limit 50]
+ *   docker compose exec wuzapi-mcp node src/cli.ts send --to <jid> --text "…"
+ *   docker compose exec wuzapi-mcp node src/cli.ts reactions --message <id> [--chat <jid>]
+ *   docker compose exec wuzapi-mcp node src/cli.ts messages --chat <jid> [--after <unix>] [--limit 50]
  *
  * It reads the same configuration and archive as the server, needs no login (whoever can run
- * `docker exec` already owns the machine) and prints JSON. Run it as `node` so files the archive
- * creates keep the server's owner.
+ * `docker exec` already owns the machine) and prints JSON. Started as root, it first becomes the
+ * owner of the data folder, so the archive's files keep the server's owner.
  */
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Archive } from './archive/archive.ts';
@@ -80,6 +80,12 @@ export async function run(argv: string[], archive: Archive, wuzapi: () => Wuzapi
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   try {
     const config = loadConfig();
+    // `docker exec` runs as root; the archive belongs to whoever the server runs as. Become that user
+    // first, so the archive's files never change owner and SQLite can write to them.
+    if (process.getuid?.() === 0 && process.setuid && process.setgid) {
+      const owner = statSync(config.DATA_DIR);
+      if (owner.uid !== 0) (process.setgid(owner.gid), process.setuid(owner.uid));
+    }
     const archive = new Archive(join(config.DATA_DIR, 'archive.db'));
     const out = await run(process.argv.slice(2), archive, () => new Wuzapi(config.WUZAPI_URL, config.WUZAPI_USER_TOKEN, config.WUZAPI_ADMIN_TOKEN));
     archive.close();

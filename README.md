@@ -170,7 +170,7 @@ which is why there is no password. Do not publish those ports on a network. One 
 - `get_reactions` lists who reacted to a message and with what; the read tools show reactions next
   to each message too. Reactions are kept from the moment they arrive (the latest per person).
 - Scripts on the same machine can send, read reactions and read messages without the MCP login, with
-  a small command line inside the container: `docker compose exec -u node wuzapi-mcp node src/cli.ts
+  a small command line inside the container: `docker compose exec wuzapi-mcp node src/cli.ts
   send --to <jid> --text "…"`, `… reactions --message <id>`, `… messages --chat <jid> --after <unix>`.
   It prints JSON.
 - `create_group` makes you the owner and can name admins. WhatsApp does not let you add people

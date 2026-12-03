@@ -6,6 +6,13 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-03
+
+### Fixed
+- The command line failed with "attempt to write a readonly database" when the server runs as the
+  owner of your downloads folder rather than as `node`. Started as root (the default for
+  `docker exec`), it now becomes the owner of the data folder first; no `-u` is needed.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added

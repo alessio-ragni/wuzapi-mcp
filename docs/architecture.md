@@ -113,9 +113,10 @@ People outside your address book stay under their privacy ID, with the name they
 ## Command line
 
 `src/cli.ts` gives scripts on the same machine `send`, `reactions` and `messages`, run inside the
-container with `docker compose exec -u node wuzapi-mcp node src/cli.ts …`. It loads the same
+container with `docker compose exec wuzapi-mcp node src/cli.ts …`. It loads the same
 configuration and opens the same archive (SQLite in WAL mode, so it runs next to the server), files
-what it sends as `send_message` does, and prints JSON. It has no login of its own: running
+what it sends as `send_message` does, and prints JSON. Started as root (the default for `docker
+exec`), it first switches to the owner of `DATA_DIR`, the user the server runs as. It has no login of its own: running
 `docker exec` already means owning the machine.
 
 ## Poll votes
