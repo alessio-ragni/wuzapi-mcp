@@ -6,6 +6,8 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
 ### Added
 - Agent keys, in hosted mode: a fixed key per agent, for agents that cannot sign in through a
   browser. `/mcp` accepts `Authorization: Bearer wmk_…` next to the OAuth tokens, with the same
