@@ -20,7 +20,7 @@ import type { Wuzapi } from '../wuzapi/client.ts';
 import { Owner } from './auth/owner.ts';
 import { loginPage } from './auth/page.ts';
 import { APPROVE_PATH, OwnerAuthProvider } from './auth/provider.ts';
-import type { AuthStore } from './auth/store.ts';
+import { AgentKeyError, type AuthStore } from './auth/store.ts';
 import { statusPage } from './page.ts';
 
 export const VERSION: string = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
@@ -212,6 +212,41 @@ export function buildApp({ config, archive, wuzapi, session, auth, media = new M
     app.post('/logout', form, sameOrigin, (req, res) => {
       owner!.signOut(req, res);
       res.redirect(303, '/');
+    });
+
+    // Agent keys, for agents that cannot go through the login. JSON only, like /api/unlink.
+    const jsonOnly: RequestHandler = (req, res, next) => {
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'JSON only' });
+        return;
+      }
+      next();
+    };
+    const keyName = (req: { body?: unknown }): string => {
+      const name = (req.body as { name?: unknown } | undefined)?.name;
+      return typeof name === 'string' ? name : '';
+    };
+    app.get('/api/keys', requireOwner, (_req, res) => {
+      res.set('Cache-Control', 'no-store').json({ keys: auth.listKeys() });
+    });
+    app.post('/api/keys', requireOwner, sameOrigin, jsonOnly, express.json(), (req, res) => {
+      try {
+        const made = auth.addKey(keyName(req));
+        log('agent key created:', made.name);
+        res.status(201).set('Cache-Control', 'no-store').json(made);
+      } catch (err) {
+        if (!(err instanceof AgentKeyError)) throw err;
+        res.status(400).json({ error: err.message });
+      }
+    });
+    app.delete('/api/keys', requireOwner, sameOrigin, jsonOnly, express.json(), (req, res) => {
+      const name = keyName(req);
+      if (!auth.revokeKey(name)) {
+        res.status(404).json({ error: 'There is no key with that name.' });
+        return;
+      }
+      log('agent key revoked:', name.trim());
+      res.json({ ok: true });
     });
   }
 

@@ -12,7 +12,8 @@ import { newSecret, type AuthStore } from './store.ts';
  * The OAuth 2.1 authorization server for one owner. Assistants register themselves (dynamic
  * client registration), the owner approves them once with the passphrase, and from then on they
  * carry a bearer token that is refreshed and rotated. The SDK handles the protocol; this class
- * keeps the records and decides who gets in.
+ * keeps the records and decides who gets in. Agents that cannot go through a login in a browser
+ * carry a fixed key instead, made and revoked by the owner; it is checked here too.
  */
 
 const CODE_SECONDS = 10 * 60;
@@ -117,6 +118,13 @@ export class OwnerAuthProvider implements OAuthServerProvider {
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const record = this.store.getToken(token);
+    if (!record) {
+      const agent = this.store.useKey(token);
+      if (agent) {
+        // A key does not expire, but the SDK wants a date: one hour from now, at every request.
+        return { token, clientId: `key:${agent.name}`, scopes: [], expiresAt: Math.floor(Date.now() / 1000) + ACCESS_SECONDS, resource: this.resource };
+      }
+    }
     if (!record || record.kind !== 'access') throw new InvalidTokenError('Unknown or expired token');
     return {
       token,

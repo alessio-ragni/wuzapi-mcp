@@ -6,8 +6,8 @@ import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/share
 
 /**
  * What the owner login and the OAuth server remember: registered clients, authorization codes,
- * tokens and browser sessions. Its own file (auth.db), so unlinking WhatsApp — which wipes the
- * archive — never signs anyone out. Codes, tokens and session ids are stored hashed.
+ * tokens, browser sessions and agent keys. Its own file (auth.db), so unlinking WhatsApp — which wipes the
+ * archive — never signs anyone out. Codes, tokens, session ids and keys are stored hashed.
  */
 
 const SCHEMA = `
@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
   hash    TEXT PRIMARY KEY,
   expires INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_keys (
+  name      TEXT PRIMARY KEY COLLATE NOCASE,
+  hash      TEXT NOT NULL UNIQUE,
+  created   INTEGER NOT NULL,
+  last_used INTEGER
+);
 `;
 
 export interface CodeRecord {
@@ -58,6 +64,21 @@ export interface TokenRecord {
   scopes: string[];
   expires: number;
 }
+
+/** What can be told about an agent key: never the key itself. */
+export interface AgentKey {
+  name: string;
+  created: number;
+  lastUsed: number | null;
+}
+
+/** A key request the owner can put right: a bad name, or one already taken. */
+export class AgentKeyError extends Error {}
+
+/** Marks a string as one of our keys, so it is recognisable in a config or a secret scan. */
+const KEY_PREFIX = 'wmk_';
+/** The last use is written at most this often, not on every request. */
+const LAST_USED_SECONDS = 60;
 
 /** A fresh secret: 32 random bytes, URL-safe. */
 export const newSecret = (): string => randomBytes(32).toString('base64url');
@@ -166,5 +187,39 @@ export class AuthStore {
 
   deleteSession(id: string): void {
     this.db.prepare('DELETE FROM owner_sessions WHERE hash = ?').run(hashSecret(id));
+  }
+
+  // --- agent keys: fixed, one per agent, good until revoked ------------------------
+
+  /** Makes a key and returns it. This is the only time it exists in clear. */
+  addKey(rawName: string): { key: string } & AgentKey {
+    const name = rawName.trim();
+    if (!name || name.length > 60 || /\p{Cc}/u.test(name)) throw new AgentKeyError('A key needs a name of 1 to 60 characters.');
+    const key = KEY_PREFIX + newSecret();
+    const created = now();
+    const added = this.db.prepare('INSERT INTO agent_keys (name, hash, created) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING').run(name, hashSecret(key), created);
+    if (added.changes === 0) throw new AgentKeyError(`There is already a key named "${name}". Revoke it first, or choose another name.`);
+    return { key, name, created, lastUsed: null };
+  }
+
+  listKeys(): AgentKey[] {
+    return this.db.prepare('SELECT name, created, last_used AS lastUsed FROM agent_keys ORDER BY created, name').all() as AgentKey[];
+  }
+
+  /** The agent a key belongs to, noting that it was used. */
+  useKey(key: string): AgentKey | undefined {
+    if (!key.startsWith(KEY_PREFIX)) return undefined;
+    const hash = hashSecret(key);
+    const row = this.db.prepare('SELECT name, created, last_used AS lastUsed FROM agent_keys WHERE hash = ?').get(hash) as AgentKey | undefined;
+    const t = now();
+    if (row && (row.lastUsed === null || t - row.lastUsed >= LAST_USED_SECONDS)) {
+      this.db.prepare('UPDATE agent_keys SET last_used = ? WHERE hash = ?').run(t, hash);
+    }
+    return row;
+  }
+
+  /** False when there is no key with that name. */
+  revokeKey(name: string): boolean {
+    return this.db.prepare('DELETE FROM agent_keys WHERE name = ?').run(name.trim()).changes > 0;
   }
 }

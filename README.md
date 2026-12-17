@@ -173,6 +173,9 @@ which is why there is no password. Do not publish those ports on a network. One 
   a small command line inside the container: `docker compose exec wuzapi-mcp node src/cli.ts
   send --to <jid> --text "…"`, `… reactions --message <id>`, `… messages --chat <jid> --after <unix>`.
   It prints JSON.
+- In [hosted mode](docs/hosted.md#connect-an-agent-with-a-key) an agent that cannot sign in through a
+  browser gets a fixed key of its own, made and revoked on the page or with `key-add`, `key-list` and
+  `key-revoke` on the same command line.
 - `create_group` makes you the owner and can name admins. WhatsApp does not let you add people
   whose privacy settings allow only their own contacts to add them: the tool lists them, and
   `get_group_invite_link` gives the link to send them instead.

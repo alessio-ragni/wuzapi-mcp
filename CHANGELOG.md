@@ -6,6 +6,17 @@ All notable changes to wuzapi-mcp are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Agent keys, in hosted mode: a fixed key per agent, for agents that cannot sign in through a
+  browser. `/mcp` accepts `Authorization: Bearer wmk_…` next to the OAuth tokens, with the same
+  tools. Make, list and revoke keys on the page or with `key-add`, `key-list` and `key-revoke` on the
+  command line. A key is shown once, stored hashed, and works until it is revoked. Existing logins
+  are not affected.
+
+### Changed
+- The command in [hosted mode](docs/hosted.md#what-the-login-protects) that cuts everyone off now
+  clears the agent keys too.
+
 ## [0.6.1] - 2026-12-03
 
 ### Fixed

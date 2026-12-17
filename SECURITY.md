@@ -19,7 +19,13 @@ wuzapi-mcp gives an AI assistant your WhatsApp. Read this before you connect it.
   (constant-time check, five failures per address then a 15-minute block, HttpOnly SameSite cookie);
   the MCP endpoint needs an OAuth 2.1 bearer token that only the owner's approval can produce
   (PKCE, single-use codes, hashed tokens, one-hour access tokens, rotating refresh tokens,
-  revocation). Changing the passphrase and clearing `auth.db` signs every assistant out.
+  revocation) or an agent key. Changing the passphrase and clearing `auth.db` shuts every assistant
+  and agent out ([the command](docs/hosted.md#what-the-login-protects)).
+- **Agent keys** (hosted mode) are for agents that cannot sign in through a browser. The owner makes
+  them, on the page or on the command line. A key is 32 random bytes, shown once and stored hashed;
+  it gives full access and does not expire, so treat it like the passphrase: one per agent, kept
+  among that agent's secrets, revoked when no longer needed. Changing the passphrase does not
+  revoke keys.
 - **Host and origin checks.** Requests whose `Host` header is not `127.0.0.1`, `localhost`,
   `wuzapi-mcp` or the host of `PUBLIC_URL` are refused, so a web page open in your browser cannot
   reach the server through DNS rebinding. The unlink action accepts JSON only, and in hosted mode
