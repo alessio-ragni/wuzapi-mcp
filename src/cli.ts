@@ -4,6 +4,9 @@
  *   docker compose exec wuzapi-mcp node src/cli.ts send --to <jid> --text "…"
  *   docker compose exec wuzapi-mcp node src/cli.ts reactions --message <id> [--chat <jid>]
  *   docker compose exec wuzapi-mcp node src/cli.ts messages --chat <jid> [--after <unix>] [--limit 50]
+ *   docker compose exec wuzapi-mcp node src/cli.ts key-add --name <agent>      (hosted mode)
+ *   docker compose exec wuzapi-mcp node src/cli.ts key-list
+ *   docker compose exec wuzapi-mcp node src/cli.ts key-revoke --name <agent>
  *
  * It reads the same configuration and archive as the server, needs no login (whoever can run
  * `docker exec` already owns the machine) and prints JSON. Started as root, it first becomes the
@@ -14,6 +17,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Archive } from './archive/archive.ts';
 import { loadConfig } from './config.ts';
+import { AuthStore } from './http/auth/store.ts';
 import { ownSender } from './ingest/webhook.ts';
 import { toJid } from './tools/read.ts';
 import { Wuzapi } from './wuzapi/client.ts';
@@ -21,9 +25,16 @@ import { Wuzapi } from './wuzapi/client.ts';
 const USAGE = `usage:
   node src/cli.ts send --to <number|jid> --text <text>
   node src/cli.ts reactions --message <id> [--chat <number|jid>]
-  node src/cli.ts messages --chat <number|jid> [--after <unix seconds>] [--limit <n>]`;
+  node src/cli.ts messages --chat <number|jid> [--after <unix seconds>] [--limit <n>]
+  node src/cli.ts key-add --name <agent>
+  node src/cli.ts key-list
+  node src/cli.ts key-revoke --name <agent>`;
 
-export async function run(argv: string[], archive: Archive, wuzapi: () => Wuzapi): Promise<unknown> {
+const hostedOnly = (): never => {
+  throw new Error('Agent keys are for hosted mode: without OWNER_PASSPHRASE the server asks for no login.');
+};
+
+export async function run(argv: string[], archive: Archive, wuzapi: () => Wuzapi, auth: () => AuthStore = hostedOnly): Promise<unknown> {
   const [command, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
@@ -34,6 +45,7 @@ export async function run(argv: string[], archive: Archive, wuzapi: () => Wuzapi
       chat: { type: 'string' },
       after: { type: 'string' },
       limit: { type: 'string' },
+      name: { type: 'string' },
     },
     strict: true,
   });
@@ -72,6 +84,17 @@ export async function run(argv: string[], archive: Archive, wuzapi: () => Wuzapi
         .reverse()
         .map((m) => ({ id: m.id, sender: m.senderJid, fromMe: m.fromMe, timestamp: m.timestamp, type: m.type, text: m.text, quotedId: m.quotedId }));
     }
+    case 'key-add': {
+      if (!values.name) throw new Error(USAGE);
+      return auth().addKey(values.name);
+    }
+    case 'key-list':
+      return auth().listKeys();
+    case 'key-revoke': {
+      if (!values.name) throw new Error(USAGE);
+      if (!auth().revokeKey(values.name)) throw new Error(`There is no key named "${values.name}".`);
+      return { revoked: values.name.trim() };
+    }
     default:
       throw new Error(USAGE);
   }
@@ -87,7 +110,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
       if (owner.uid !== 0) (process.setgid(owner.gid), process.setuid(owner.uid));
     }
     const archive = new Archive(join(config.DATA_DIR, 'archive.db'));
-    const out = await run(process.argv.slice(2), archive, () => new Wuzapi(config.WUZAPI_URL, config.WUZAPI_USER_TOKEN, config.WUZAPI_ADMIN_TOKEN));
+    const out = await run(
+      process.argv.slice(2),
+      archive,
+      () => new Wuzapi(config.WUZAPI_URL, config.WUZAPI_USER_TOKEN, config.WUZAPI_ADMIN_TOKEN),
+      () => (config.hosted ? new AuthStore(join(config.DATA_DIR, 'auth.db')) : hostedOnly()),
+    );
     archive.close();
     process.stdout.write(`${JSON.stringify(out)}\n`);
   } catch (err) {

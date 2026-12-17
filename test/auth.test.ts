@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Archive } from '../src/archive/archive.ts';
+import { run } from '../src/cli.ts';
 import { loadConfig, type Config } from '../src/config.ts';
 import { AuthStore } from '../src/http/auth/store.ts';
 import { buildApp } from '../src/http/server.ts';
@@ -65,6 +66,7 @@ const cookieOf = (res: Response) => res.headers.get('set-cookie')?.split(';')[0]
 
 let base = '';
 let config: Config;
+const auth = new AuthStore(':memory:');
 let server: ReturnType<ReturnType<typeof buildApp>['listen']>;
 
 before(async () => {
@@ -72,7 +74,7 @@ before(async () => {
   base = `http://127.0.0.1:${port}`;
   config = loadConfig({ ...BASE_ENV, PUBLIC_URL: base, OWNER_PASSPHRASE: PASSPHRASE });
   const archive = new Archive(':memory:');
-  const app = buildApp({ config, archive, wuzapi: fakeWuzapi, session: new Session(config, fakeWuzapi, archive), auth: new AuthStore(':memory:') });
+  const app = buildApp({ config, archive, wuzapi: fakeWuzapi, session: new Session(config, fakeWuzapi, archive), auth });
   await new Promise<void>((resolve) => {
     server = app.listen(port, '127.0.0.1', () => resolve());
   });
@@ -235,6 +237,102 @@ test('refreshing rotates the pair; revoking kills it', async () => {
   assert.equal(deadRefresh.status, 400);
 });
 
+// --- agent keys ----------------------------------------------------------------------
+
+const callMcp = (token: string) =>
+  fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  });
+
+const toolNames = async (token: string) => {
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  const { tools } = await client.listTools();
+  await client.close();
+  return tools.map((t) => t.name);
+};
+
+const saveAccess = (token: string) =>
+  auth.saveToken(token, { kind: 'access', pair: `pair-${token}`, clientId, resource: `${base}/mcp`, scopes: [], expires: Math.floor(Date.now() / 1000) + 600 });
+
+test('an agent key opens /mcp with every tool, and only its hash is stored', async () => {
+  saveAccess('oauth-beside-key');
+  const { key } = auth.addKey('Robot');
+  assert.match(key, /^wmk_/);
+  assert.equal(auth.listKeys()[0]!.lastUsed, null);
+  assert.deepEqual(await toolNames(key), await toolNames('oauth-beside-key'));
+  assert.ok(auth.listKeys()[0]!.lastUsed);
+  const rows = JSON.stringify(auth.db.prepare('SELECT * FROM agent_keys').all());
+  assert.ok(!rows.includes(key) && !rows.includes(key.slice(4)));
+  assert.ok(!JSON.stringify(auth.listKeys()).includes(key));
+  assert.equal((await callMcp(`${key}x`)).status, 401);
+});
+
+test('a key does not expire, and revoking it touches nothing else', async () => {
+  const { key: other } = auth.addKey('Other robot');
+  const { key } = auth.addKey('Old robot');
+  auth.db.prepare("UPDATE agent_keys SET created = 1, last_used = 1 WHERE name = 'Old robot'").run();
+  auth.prune();
+  assert.equal((await callMcp(key)).status, 200);
+  assert.equal(auth.revokeKey('old ROBOT'), true);
+  assert.equal((await callMcp(key)).status, 401);
+  assert.equal((await callMcp(other)).status, 200);
+  assert.equal((await callMcp('oauth-beside-key')).status, 200);
+  assert.equal(auth.revokeKey('Old robot'), false);
+});
+
+test('a key needs a name of its own', () => {
+  assert.throws(() => auth.addKey('  '), /name/);
+  assert.throws(() => auth.addKey('x'.repeat(61)), /name/);
+  assert.throws(() => auth.addKey('robot'), /already/);
+});
+
+test('the page makes and revokes keys, for the signed-in owner only', async () => {
+  const cookie = cookieOf(await postForm(`${base}/login`, { passphrase: PASSPHRASE }));
+  const call = (method: string, body?: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${base}/api/keys`, { method, headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  assert.match(await (await fetch(base, { headers: { Cookie: cookie } })).text(), /Agent keys/);
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    assert.equal((await call(method, method === 'GET' ? undefined : { name: 'Page robot' }, { Cookie: '' })).status, 401);
+  }
+  assert.equal((await call('POST', { name: 'Page robot' }, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call('DELETE', { name: 'Robot' }, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call('POST', { name: 'Page robot' }, { 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await call('POST', {})).status, 400);
+
+  const made = await call('POST', { name: 'Page robot' });
+  assert.equal(made.status, 201);
+  assert.equal(made.headers.get('cache-control'), 'no-store');
+  const { key } = (await made.json()) as { key: string };
+  assert.equal((await callMcp(key)).status, 200);
+  assert.equal((await call('POST', { name: 'Page robot' })).status, 400);
+  const list = await (await call('GET')).text();
+  assert.match(list, /Page robot/);
+  assert.ok(!list.includes(key));
+
+  assert.equal((await call('DELETE', { name: 'Page robot' })).status, 200);
+  assert.equal((await callMcp(key)).status, 401);
+  assert.equal((await call('DELETE', { name: 'Page robot' })).status, 404);
+});
+
+test('the command line makes, lists and revokes keys', async () => {
+  const archive = new Archive(':memory:');
+  const cli = (...argv: string[]) => run(argv, archive, () => fakeWuzapi, () => auth);
+  const { key } = (await cli('key-add', '--name', 'Script robot')) as { key: string };
+  assert.equal((await callMcp(key)).status, 200);
+  const list = JSON.stringify(await cli('key-list'));
+  assert.match(list, /Script robot/);
+  assert.ok(!list.includes(key));
+  assert.deepEqual(await cli('key-revoke', '--name', 'Script robot'), { revoked: 'Script robot' });
+  assert.equal((await callMcp(key)).status, 401);
+  await assert.rejects(cli('key-revoke', '--name', 'Script robot'), /no key/);
+  await assert.rejects(cli('key-add'), /usage/);
+  await assert.rejects(run(['key-list'], archive, () => fakeWuzapi), /hosted mode/);
+});
+
 // --- the page --------------------------------------------------------------------
 
 test('the page and the API are behind the login', async () => {
@@ -287,7 +385,10 @@ test('without a passphrase nothing asks for a login', async () => {
     assert.ok((await client.listTools()).tools.length > 0);
     await client.close();
     assert.equal((await fetch(`${url}/.well-known/oauth-authorization-server`)).status, 404);
-    assert.match(await (await fetch(url)).text(), /claude mcp add/);
+    assert.equal((await fetch(`${url}/api/keys`)).status, 404);
+    const page = await (await fetch(url)).text();
+    assert.match(page, /claude mcp add/);
+    assert.doesNotMatch(page, /Agent keys|api\/keys/);
     assert.equal((await fetch(`${url}/api/status`)).status, 200);
   } finally {
     s.close();

@@ -63,25 +63,48 @@ goes through the same login in your browser.)
 
 Other assistants that speak MCP with OAuth work the same way: give them `https://wa.example.com/mcp`.
 
+## Connect an agent with a key
+
+Some agents — voice platforms, scripts, automations — cannot open a browser to sign in; they only
+send a fixed token. Give each one a **key of its own**. On the page, under *Agent keys*, type the
+agent's name and press *Create key*; or on the server:
+
+```bash
+docker compose exec wuzapi-mcp node src/cli.ts key-add --name "My agent"     # prints the key, once
+docker compose exec wuzapi-mcp node src/cli.ts key-list                      # names, creation, last use
+docker compose exec wuzapi-mcp node src/cli.ts key-revoke --name "My agent"
+```
+
+The key starts with `wmk_` and is shown only when it is made. In the agent, set the address
+`https://wa.example.com/mcp` and the header `Authorization: Bearer wmk_…`.
+
+A key does everything a signed-in assistant does — read, send, delete — and **does not expire**:
+whoever has it has your WhatsApp until you revoke it. Keep it among the agent's secrets, make one
+key per agent, and revoke the ones whose last use is long past. A revoked key stops working at the
+next request; the other keys and the connectors are not touched. Lost a key? Revoke it and make
+another.
+
 ## What the login protects
 
 | Who | Gets in with | For how long |
 |---|---|---|
 | You, in a browser | the passphrase, on the page | a cookie for 30 days, or until *Sign out* |
 | An assistant | your approval, once, with the passphrase or the cookie | an access token for one hour, renewed from a refresh token for 90 days, rotated on every renewal |
+| An agent with a key | the key you made for it | until you revoke it |
 
 Everything else answers 401. Five wrong passphrases from one address block it for a quarter of an
-hour. Tokens, codes and sessions are stored hashed in `auth.db`, next to the archive, in the
+hour. Tokens, codes, sessions and keys are stored hashed in `auth.db`, next to the archive, in the
 `mcp-data` volume. Unlinking WhatsApp wipes the archive but not the logins.
 
 To cut everyone off: change `OWNER_PASSPHRASE` in `.env`, then
 
 ```bash
 docker compose up -d
-docker compose exec wuzapi-mcp node -e "require('better-sqlite3')('/data/auth.db').exec('DELETE FROM oauth_tokens; DELETE FROM owner_sessions')"
+docker compose exec wuzapi-mcp node -e "require('better-sqlite3')('/data/auth.db').exec('DELETE FROM oauth_tokens; DELETE FROM owner_sessions; DELETE FROM agent_keys')"
 ```
 
-Every connector then asks you to sign in again.
+Every connector then asks you to sign in again, and every agent needs a new key. Changing the
+passphrase alone does neither.
 
 ## Security notes
 

@@ -1,3 +1,70 @@
+/** The "Agent keys" section. Its own requests, so the two-second refresh never hides a new key. */
+const KEYS_SCRIPT = `
+async function callKeys(method, body) {
+  const res = await fetch('/api/keys', method === 'GET' ? { cache: 'no-store' } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 401) { location.reload(); throw new Error('Sign in again.'); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'That did not work.');
+  return data;
+}
+function keyError(err) {
+  $('keyerror').textContent = err ? err.message : '';
+  $('keyerror').classList.toggle('hidden', !err);
+}
+function hideKey() {
+  $('newkey').classList.add('hidden');
+  $('newkeyvalue').textContent = '';
+}
+async function loadKeys() {
+  const { keys } = await callKeys('GET');
+  $('keys').replaceChildren(...keys.map((k) => {
+    const item = document.createElement('li');
+    const text = document.createElement('div');
+    const dates = document.createElement('small');
+    text.textContent = k.name;
+    dates.textContent = 'Created ' + fmt(k.created) + ' · ' + (k.lastUsed ? 'last used ' + fmt(k.lastUsed) : 'never used');
+    text.append(dates);
+    const revoke = document.createElement('button');
+    revoke.className = 'danger';
+    revoke.textContent = 'Revoke';
+    revoke.setAttribute('aria-label', 'Revoke the key of ' + k.name);
+    revoke.addEventListener('click', async () => {
+      if (!confirm('Revoke the key of ' + k.name + '? That agent loses access at once.')) return;
+      try {
+        await callKeys('DELETE', { name: k.name });
+        if ($('newkeyname').textContent === k.name) hideKey();
+        keyError();
+        await loadKeys();
+      } catch (err) { keyError(err); }
+    });
+    item.append(text, revoke);
+    return item;
+  }));
+}
+$('keyform').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    const made = await callKeys('POST', { name: $('keyname').value });
+    $('newkeyname').textContent = made.name;
+    $('newkeyvalue').textContent = made.key;
+    $('copykey').textContent = 'Copy';
+    $('newkey').classList.remove('hidden');
+    $('keyname').value = '';
+    keyError();
+    await loadKeys();
+  } catch (err) { keyError(err); }
+});
+$('copykey').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('newkeyvalue').textContent);
+    $('copykey').textContent = 'Copied';
+  } catch { keyError(new Error('The browser did not allow copying: select the key and copy it by hand.')); }
+});
+$('hidekey').addEventListener('click', hideKey);
+loadKeys().catch(keyError);
+setInterval(() => loadKeys().catch(() => {}), 30000);
+`;
+
 /** The status page: link state, the QR when not linked, archive numbers, and how to connect Claude. */
 export function statusPage(mcpUrl: string, hosted = false): string {
   const addCommand = `claude mcp add --transport http --scope user whatsapp ${mcpUrl}`;
@@ -11,6 +78,24 @@ export function statusPage(mcpUrl: string, hosted = false): string {
     <p>Run once in a terminal on this machine, then restart Claude Code:</p>
     <pre>${addCommand}</pre>
     <p class="sub" style="margin:0">MCP endpoint: <code>${mcpUrl}</code></p>`;
+  const keys = hosted
+    ? `<section>
+    <h2>Agent keys</h2>
+    <p>For an agent that cannot sign in through a browser: give it the address above and a key of its own, sent as
+    <code>Authorization: Bearer …</code>. A key opens your whole WhatsApp and does not expire; revoke it here.</p>
+    <ul id="keys" class="keys"></ul>
+    <form id="keyform" class="row">
+      <input id="keyname" aria-label="Agent name" placeholder="Agent name" maxlength="60" required autocomplete="off">
+      <button type="submit">Create key</button>
+    </form>
+    <p id="keyerror" class="bad hidden" role="alert"></p>
+    <div id="newkey" class="hidden">
+      <p style="margin:12px 0 0">Copy the key for <b id="newkeyname"></b> now: it is not shown again.</p>
+      <pre id="newkeyvalue"></pre>
+      <button id="copykey" type="button">Copy</button> <button id="hidekey" type="button">Done</button>
+    </div>
+  </section>`
+    : '';
   const signOut = hosted
     ? `<form method="post" action="/logout" style="text-align:center;margin:0 0 16px"><button type="submit">Sign out</button></form>`
     : '';
@@ -41,6 +126,12 @@ export function statusPage(mcpUrl: string, hosted = false): string {
   pre { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre; overflow-x:auto; margin:8px 0; }
   button { font:inherit; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:8px 14px; cursor:pointer; }
   button.danger { border-color:var(--bad); color:var(--bad); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row input { flex:1 1 200px; min-width:0; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+  .keys { list-style:none; margin:0 0 12px; padding:0; }
+  .keys li { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .keys div { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .keys small { display:block; color:var(--muted); }
   .hidden { display:none; }
 </style>
 </head>
@@ -78,6 +169,7 @@ export function statusPage(mcpUrl: string, hosted = false): string {
   <section>
     ${connect}
   </section>
+  ${keys}
   ${signOut}
   <p id="version" class="sub" style="text-align:center"></p>
 </main>
@@ -144,6 +236,7 @@ $('unlink').addEventListener('click', async () => {
 
 refresh();
 setInterval(refresh, 2000);
+${hosted ? KEYS_SCRIPT : ''}
 </script>
 </body>
 </html>`;

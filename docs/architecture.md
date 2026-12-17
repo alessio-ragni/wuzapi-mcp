@@ -116,7 +116,8 @@ People outside your address book stay under their privacy ID, with the name they
 container with `docker compose exec wuzapi-mcp node src/cli.ts …`. It loads the same
 configuration and opens the same archive (SQLite in WAL mode, so it runs next to the server), files
 what it sends as `send_message` does, and prints JSON. Started as root (the default for `docker
-exec`), it first switches to the owner of `DATA_DIR`, the user the server runs as. It has no login of its own: running
+exec`), it first switches to the owner of `DATA_DIR`, the user the server runs as. In hosted mode
+`key-add`, `key-list` and `key-revoke` manage the agent keys in `auth.db`. It has no login of its own: running
 `docker exec` already means owning the machine.
 
 ## Poll votes
@@ -133,7 +134,7 @@ and it may send nothing.
 | Where | What |
 |---|---|
 | volume `mcp-data` → `archive.db` | messages (text, captions, media references), chats, contacts' names, privacy-ID pairs |
-| volume `mcp-data` → `auth.db` (hosted mode) | OAuth clients, hashed codes, tokens and browser sessions |
+| volume `mcp-data` → `auth.db` (hosted mode) | OAuth clients, hashed codes, tokens, browser sessions and agent keys |
 | volumes `caddy-data`, `caddy-config` (hosted mode) | the HTTPS certificate and Caddy's state |
 | volume `wuzapi-data` | the WhatsApp session keys and WuzAPI's own database |
 | volume `wuzapi-files` | files WuzAPI handles while sending |
@@ -164,15 +165,17 @@ With `OWNER_PASSPHRASE` set (`src/config.ts` → `config.hosted`), `src/http/ser
 owner login and an OAuth 2.1 authorization server, both in `src/http/auth/`:
 
 - `store.ts` — `auth.db`, a second SQLite file in the data volume: registered clients, authorization
-  codes, access and refresh tokens, browser sessions. Codes, tokens and session ids are random
-  32-byte values stored as SHA-256 hashes; expired rows are pruned hourly. Unlinking WhatsApp wipes
+  codes, access and refresh tokens, browser sessions, agent keys. Codes, tokens, session ids and
+  keys are random 32-byte values stored as SHA-256 hashes; expired rows are pruned hourly. Unlinking WhatsApp wipes
   `archive.db`, never `auth.db`.
 - `owner.ts` — the passphrase check (constant time, five failures per address then 15 minutes of
   429), the `wuzapi_owner` cookie (HttpOnly, Secure on https, SameSite=Lax, 30 days) and the
   same-origin check on every form post.
 - `provider.ts` — the SDK's `OAuthServerProvider`: dynamic client registration (https redirects, or
   http on localhost for native clients), the consent page, single-use codes (10 minutes), access
-  tokens (1 hour) paired with refresh tokens (90 days) that rotate on every refresh, revocation.
+  tokens (1 hour) paired with refresh tokens (90 days) that rotate on every refresh, revocation. `verifyAccessToken` also accepts an agent key: `wmk_…`, one
+  per agent, no expiry, same tools as a token, gone at the next request once revoked. The page
+  manages keys through `/api/keys` (owner cookie, same origin, JSON).
 - The SDK's `mcpAuthRouter` serves `/.well-known/oauth-protected-resource/mcp`,
   `/.well-known/oauth-authorization-server`, `/authorize`, `/token`, `/register` and `/revoke`, and
   `requireBearerAuth` guards `/mcp`: no token means `401` with the `resource_metadata` pointer the
