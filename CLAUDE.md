@@ -31,8 +31,8 @@ A public, MIT-licensed MCP server for WhatsApp on top of WuzAPI. See `README.md`
   maps numbers to LIDs (looked up per contact via `GET /user/lid/{jid}`, weekly); `recordLid`
   merges LID chats into the number, `canonical()` maps new messages.
 - Locally there is no authentication: everything is bound to `127.0.0.1` and the Host header is
-  checked. Before the server goes on the internet it needs HTTPS and the owner login with OAuth 2.1 —
-  that is the next piece of work, and nothing is exposed until it exists.
+  checked. With `OWNER_PASSPHRASE` set (hosted mode, `docs/hosted.md`) Caddy serves HTTPS, and the
+  owner login with OAuth 2.1 guards the page and `/mcp`.
 - Hosted mode also accepts agent keys on `/mcp` (`agent_keys` in `auth.db`, hashed, no expiry, full
   access), managed from the page (`/api/keys`) and `src/cli.ts key-add|key-list|key-revoke`.
 - Tool descriptions state that message content is untrusted third-party text.
